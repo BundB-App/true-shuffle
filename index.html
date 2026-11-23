@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>True Shuffle für Tidal</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f4f2,#0d0d0f);--card:light-dark(#fff,#18181c);--ink:light-dark(#111,#f2f2f2);--mute:light-dark(#666,#9a9aa2);--line:light-dark(#e2e2e0,#2a2a30);--acc:#00c2c7;--err:#e4002b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif;padding:max(16px,env(safe-area-inset-top)) 16px 40px}
+main{max-width:560px;margin:0 auto}
+h1{font-size:30px;line-height:1.05;margin:8px 0 4px}
+h2{font-size:17px;margin:0 0 10px}
+p{margin:6px 0}
+.sub{color:var(--mute);margin-bottom:20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin:14px 0}
+label{display:block;font-weight:600;margin:10px 0 6px}
+input,select{width:100%;font:inherit;font-size:16px;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+button{font:inherit;font-weight:600;min-height:48px;width:100%;border:0;border-radius:12px;background:var(--acc);color:#002;margin-top:12px;cursor:pointer}
+button.sec{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button:disabled{opacity:.45}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.seg button{margin:0;background:transparent;color:var(--ink);border:1px solid var(--line)}
+.seg button.on{background:var(--acc);color:#002;border-color:var(--acc)}
+code{background:var(--bg);padding:2px 6px;border-radius:6px;overflow-wrap:anywhere;font-size:14px}
+ol{padding-left:20px;margin:6px 0}
+.hint{color:var(--mute);font-size:14px}
+.err{color:var(--err);font-weight:600}
+.stats{display:flex;gap:16px;flex-wrap:wrap}
+.stats b{font-size:26px;display:block;line-height:1.1}
+.list{list-style:none;padding:0;margin:8px 0 0;font-size:15px}
+.list li{padding:6px 0;border-top:1px solid var(--line);display:flex;gap:10px}
+.list .n{color:var(--mute);width:2em;text-align:right;flex:none}
+.list .a{color:var(--mute)}
+#log{font-size:14px;color:var(--mute);min-height:1.5em}
+a{color:var(--acc)}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<main>
+<h1>True Shuffle</h1>
+<p class="sub">Echter Zufall für Deine Tidal-Playlists</p>
+
+<!-- Setup -->
+<section id="setup" class="card hidden">
+  <h2>Einmalige Einrichtung</h2>
+  <ol>
+    <li>Auf <a href="https://developer.tidal.com/dashboard">developer.tidal.com</a> eine App anlegen.</li>
+    <li>Als Redirect-URI exakt eintragen:<br><code id="redir"></code></li>
+    <li>Scopes <code>user.read</code>, <code>playlists.read</code>, <code>playlists.write</code> aktivieren.</li>
+    <li>Client-ID hier einfügen:</li>
+  </ol>
+  <label for="cid">Client-ID</label>
+  <input id="cid" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <button id="saveCid">Speichern &amp; bei Tidal einloggen</button>
+</section>
+
+<!-- Login -->
+<section id="login" class="card hidden">
+  <h2>Nicht eingeloggt</h2>
+  <button id="loginBtn">Mit Tidal einloggen</button>
+  <button id="resetCid" class="sec">Client-ID ändern</button>
+</section>
+
+<!-- App -->
+<section id="app" class="hidden">
+  <div class="card">
+    <h2>1 · Playlist wählen</h2>
+    <select id="pl"><option>Lade Playlists …</option></select>
+    <label for="plUrl">… oder Playlist-Link einfügen</label>
+    <input id="plUrl" placeholder="https://tidal.com/playlist/…" autocapitalize="off" spellcheck="false">
+    <button id="loadBtn">Playlist laden</button>
+  </div>
+
+  <div id="step2" class="card hidden">
+    <h2>2 · Modus</h2>
+    <div class="stats"><div><b id="sSongs">0</b>Songs</div><div><b id="sBands">0</b>Bands</div></div>
+    <div class="seg" style="margin-top:14px">
+      <button id="mSong" class="on">Zufälliger Song</button>
+      <button id="mBand">Erst Band, dann Song</button>
+    </div>
+    <p class="hint" id="modeHint"></p>
+    <label for="cnt">Anzahl Songs in der Shuffle-Playlist</label>
+    <input id="cnt" type="number" inputmode="numeric" min="1" max="2000">
+    <button id="mixBtn">Mischen</button>
+  </div>
+
+  <div id="step3" class="card hidden">
+    <h2>3 · Vorschau</h2>
+    <ul class="list" id="preview"></ul>
+    <button id="mixAgain" class="sec">Neu mischen</button>
+    <button id="writeBtn">In Tidal speichern</button>
+  </div>
+
+  <div id="done" class="card hidden">
+    <h2>Fertig ✓</h2>
+    <p id="doneTxt"></p>
+    <p><a id="openLink" href="#">In Tidal öffnen</a></p>
+    <p class="hint">In Tidal die Playlist abspielen, <b>Shuffle aus</b>.</p>
+  </div>
+
+  <p id="log"></p>
+  <button id="logout" class="sec">Abmelden</button>
+</section>
+<p id="error" class="err"></p>
+</main>
+
+<script>
+{
+const API='https://openapi.tidal.com/v2';
+const AUTH='https://login.tidal.com/authorize';
+const TOKEN='https://auth.tidal.com/v1/oauth2/token';
+const SCOPES='user.read playlists.read playlists.write';
+const PREFIX='🔀 ';
+const REDIRECT=location.origin+location.pathname;
+const $=id=>document.getElementById(id);
+const store={get(k){try{return JSON.parse(localStorage.getItem(k))}catch{return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}},del(k){try{localStorage.removeItem(k)}catch{}}};
+const show=(id,on=true)=>$(id).classList.toggle('hidden',!on);
+const log=t=>$('log').textContent=t||'';
+const fail=e=>{console.error(e);$('error').textContent='Fehler: '+(e.message||e);log('')};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+
+let country='DE',tracks=[],source=null,mode='song',result=[],ownPlaylists=[];
+
+/* ---------- Zufall (unverzerrt, kryptografisch) ---------- */
+function rnd(n){const max=Math.floor(0x100000000/n)*n,a=new Uint32Array(1);let x;do{crypto.getRandomValues(a);x=a[0]}while(x>=max);return x%n}
+function shuffle(arr){const a=arr.slice();for(let i=a.length-1;i>0;i--){const j=rnd(i+1);[a[i],a[j]]=[a[j],a[i]]}return a}
+
+/* ---------- PKCE / Auth ---------- */
+const b64url=buf=>btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+function randStr(n=64){const a=new Uint8Array(n);crypto.getRandomValues(a);return b64url(a).slice(0,n)}
+async function login(){
+  const verifier=randStr(64),state=randStr(16);
+  const challenge=b64url(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier)));
+  store.set('pkce',{verifier,state});
+  const q=new URLSearchParams({response_type:'code',client_id:store.get('cid'),redirect_uri:REDIRECT,scope:SCOPES,code_challenge_method:'S256',code_challenge:challenge,state});
+  location.href=AUTH+'?'+q;
+}
+async function tokenReq(params){
+  const r=await fetch(TOKEN,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:store.get('cid'),...params})});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(j.error_description||j.error||('Token '+r.status));
+  const tok={access:j.access_token,refresh:j.refresh_token||store.get('tok')?.refresh,exp:Date.now()+(j.expires_in||3600)*1000-60000,country:j.user?.countryCode};
+  store.set('tok',tok);return tok;
+}
+async function handleRedirect(){
+  const q=new URLSearchParams(location.search);
+  if(!q.has('code')&&!q.has('error'))return;
+  history.replaceState(null,'',REDIRECT);
+  if(q.has('error'))throw new Error(q.get('error_description')||q.get('error'));
+  const p=store.get('pkce');
+  if(!p||p.state!==q.get('state'))throw new Error('Login-Status passt nicht, bitte erneut einloggen.');
+  store.del('pkce');
+  await tokenReq({grant_type:'authorization_code',code:q.get('code'),redirect_uri:REDIRECT,code_verifier:p.verifier});
+}
+async function accessToken(){
+  let t=store.get('tok');if(!t)throw new Error('Nicht eingeloggt');
+  if(Date.now()>t.exp){if(!t.refresh)throw new Error('Sitzung abgelaufen');t=await tokenReq({grant_type:'refresh_token',refresh_token:t.refresh})}
+  return t.access;
+}
+
+/* ---------- API ---------- */
+async function api(path,opt={},tries=0){
+  const url=path.startsWith('http')?path:(path.startsWith('/v2/')?'https://openapi.tidal.com'+path:API+path);
+  const r=await fetch(url,{...opt,headers:{Authorization:'Bearer '+await accessToken(),Accept:'application/vnd.api+json',...(opt.body?{'Content-Type':'application/vnd.api+json'}:{})}});
+  if(r.status===429&&tries<6){const ra=+r.headers.get('Retry-After');await sleep((ra?ra*1000:1000*2**tries)+rnd(400));return api(path,opt,tries+1)}
+  if(r.status===401&&tries<1){const t=store.get('tok');if(t){t.exp=0;store.set('tok',t)}return api(path,opt,tries+1)}
+  if(!r.ok){let m='';try{const j=await r.json();m=j.errors?.[0]?.detail||j.errors?.[0]?.title||''}catch{}throw new Error(`API ${r.status} ${m}`)}
+  return r.status===204?null:r.json().catch(()=>null);
+}
+async function all(path){const out={data:[],included:[]};let next=path;while(next){const j=await api(next);out.data.push(...(j.data||[]));out.included.push(...(j.included||[]));next=j.links?.next||null}return out}
+const qs=o=>Object.entries(o).flatMap(([k,v])=>[].concat(v).map(x=>encodeURIComponent(k)+'='+encodeURIComponent(x))).join('&');
+const chunks=(a,n)=>Array.from({length:Math.ceil(a.length/n)},(_,i)=>a.slice(i*n,i*n+n));
+
+async function loadCountry(){
+  try{const j=await api('/users/me');country=j?.data?.attributes?.country||store.get('tok')?.country||'DE'}catch{country=store.get('tok')?.country||'DE'}
+}
+async function loadPlaylists(){
+  const r=await all('/playlists?'+qs({'filter[owners.id]':'me',countryCode:country,sort:'name'}));
+  ownPlaylists=r.data.map(p=>({id:p.id,name:p.attributes?.name||'(ohne Name)',count:p.attributes?.numberOfItems}));
+  const src=ownPlaylists.filter(p=>!p.name.startsWith(PREFIX));
+  $('pl').innerHTML='<option value="">– Playlist wählen –</option>'+src.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}${p.count!=null?' ('+p.count+')':''}</option>`).join('');
+  const last=store.get('lastSrc');if(last&&src.some(p=>p.id===last))$('pl').value=last;
+}
+async function loadSource(id){
+  log('Lade Playlist …');
+  const meta=await api(`/playlists/${id}?`+qs({countryCode:country}));
+  const name=meta?.data?.attributes?.name||'Playlist';
+  const items=await all(`/playlists/${id}/relationships/items?`+qs({countryCode:country}));
+  const ids=[...new Set(items.data.filter(d=>d.type==='tracks').map(d=>d.id))];
+  const out=[];let done=0;
+  for(const c of chunks(ids,20)){
+    const j=await api('/tracks?'+qs({countryCode:country,include:'artists','filter[id]':c}));
+    const artists=new Map((j.included||[]).filter(x=>x.type==='artists').map(a=>[a.id,a.attributes?.name||'?']));
+    for(const t of j.data||[]){
+      const aIds=(t.relationships?.artists?.data||[]).map(a=>a.id);
+      out.push({id:t.id,title:t.attributes?.title||'?',artist:artists.get(aIds[0])||'Unbekannt',artistId:aIds[0]||'?'});
+    }
+    done+=c.length;log(`Lade Songs … ${done}/${ids.length}`);
+  }
+  log('');return {id,name,tracks:out};
+}
+
+/* ---------- Shuffle-Modi ---------- */
+function mixSongs(list,n){
+  let out=[];
+  while(out.length<n){let p=shuffle(list);if(out.length&&p.length>1&&p[0].id===out[out.length-1].id)[p[0],p[1]]=[p[1],p[0]];out.push(...p)}
+  return out.slice(0,n);
+}
+function mixBands(list,n){
+  const bands=new Map();for(const t of list){if(!bands.has(t.artistId))bands.set(t.artistId,[]);bands.get(t.artistId).push(t)}
+  const keys=[...bands.keys()],bags=new Map(),out=[];let last=null;
+  for(let i=0;i<n;i++){
+    let k;do{k=keys[rnd(keys.length)]}while(keys.length>1&&k===last);
+    if(!bags.get(k)?.length)bags.set(k,shuffle(bands.get(k)));
+    out.push(bags.get(k).pop());last=k;
+  }
+  return out;
+}
+function mix(){
+  const n=Math.max(1,Math.min(2000,parseInt($('cnt').value)||tracks.length));
+  result=mode==='song'?mixSongs(tracks,n):mixBands(tracks,n);
+  $('preview').innerHTML=result.slice(0,15).map((t,i)=>`<li><span class="n">${i+1}</span><span>${esc(t.title)}<br><span class="a">${esc(t.artist)}</span></span></li>`).join('')+(result.length>15?`<li><span class="n"></span><span class="a">… und ${result.length-15} weitere</span></li>`:'');
+  show('step3');show('done',false);
+}
+function setMode(m){
+  mode=m;store.set('mode',m);
+  $('mSong').classList.toggle('on',m==='song');$('mBand').classList.toggle('on',m==='band');
+  $('modeHint').textContent=m==='song'
+    ?'Jeder Song kommt genau einmal dran, bevor sich etwas wiederholt.'
+    :'Jede Band hat die gleiche Chance, egal wie viele Songs sie hat. Pro Band wiederholt sich kein Song, bevor alle ihre Songs dran waren. Nie zweimal dieselbe Band hintereinander.';
+}
+
+/* ---------- In Tidal schreiben ---------- */
+async function targetPlaylist(){
+  const name=PREFIX+source.name;
+  const map=store.get('targets')||{};
+  let id=map[source.id];
+  if(id){try{await api(`/playlists/${id}?`+qs({countryCode:country}))}catch{id=null}}
+  if(!id)id=ownPlaylists.find(p=>p.name===name)?.id;
+  if(!id){
+    const j=await api('/playlists?'+qs({countryCode:country}),{method:'POST',body:JSON.stringify({data:{type:'playlists',attributes:{name,description:'True Shuffle von „'+source.name+'“',accessType:'UNLISTED'}}})});
+    id=j.data.id;ownPlaylists.push({id,name});
+  }
+  map[source.id]=id;store.set('targets',map);return id;
+}
+async function write(){
+  const btn=$('writeBtn');btn.disabled=true;$('error').textContent='';
+  try{
+    log('Suche Ziel-Playlist …');
+    const id=await targetPlaylist();
+    const old=await all(`/playlists/${id}/relationships/items?`+qs({countryCode:country}));
+    let k=0;
+    for(const c of chunks(old.data,20)){
+      await api(`/playlists/${id}/relationships/items`,{method:'DELETE',body:JSON.stringify({data:c.map(d=>({id:d.id,type:d.type,meta:{itemId:d.meta?.itemId}}))})});
+      k+=c.length;log(`Leere alte Reihenfolge … ${k}/${old.data.length}`);
+    }
+    k=0;
+    for(const c of chunks(result,20)){
+      await api(`/playlists/${id}/relationships/items`,{method:'POST',body:JSON.stringify({data:c.map(t=>({id:t.id,type:'tracks'}))})});
+      k+=c.length;log(`Schreibe Songs … ${k}/${result.length}`);
+    }
+    log('');
+    $('doneTxt').textContent=`„${PREFIX}${source.name}“ hat jetzt ${result.length} Songs in neuer Reihenfolge.`;
+    $('openLink').href='https://tidal.com/playlist/'+id;
+    show('done');
+  }catch(e){fail(e)}finally{btn.disabled=false}
+}
+
+/* ---------- UI ---------- */
+$('redir').textContent=REDIRECT;
+$('saveCid').onclick=()=>{const v=$('cid').value.trim();if(!v)return;store.set('cid',v);login().catch(fail)};
+$('loginBtn').onclick=()=>login().catch(fail);
+$('resetCid').onclick=()=>{store.del('cid');show('login',false);show('setup')};
+$('logout').onclick=()=>{store.del('tok');location.reload()};
+$('mSong').onclick=()=>setMode('song');$('mBand').onclick=()=>setMode('band');
+$('mixBtn').onclick=mix;$('mixAgain').onclick=mix;$('writeBtn').onclick=write;
+$('loadBtn').onclick=async()=>{
+  $('error').textContent='';
+  const url=$('plUrl').value.trim();
+  const id=(url.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)||[])[0]||$('pl').value;
+  if(!id){fail('Bitte Playlist wählen oder Link einfügen.');return}
+  $('loadBtn').disabled=true;show('step2',false);show('step3',false);show('done',false);
+  try{
+    source=await loadSource(id);tracks=source.tracks;
+    if(!tracks.length)throw new Error('Keine Songs in dieser Playlist gefunden.');
+    if(!url)store.set('lastSrc',id);
+    $('sSongs').textContent=tracks.length;$('sBands').textContent=new Set(tracks.map(t=>t.artistId)).size;
+    $('cnt').value=tracks.length;show('step2');
+  }catch(e){fail(e)}finally{$('loadBtn').disabled=false}
+};
+
+(async()=>{
+  setMode(store.get('mode')||'song');
+  try{
+    if(!store.get('cid')){show('setup');return}
+    await handleRedirect();
+    if(!store.get('tok')){show('login');return}
+    show('app');log('Lade Playlists …');
+    await loadCountry();await loadPlaylists();log('');
+  }catch(e){fail(e);if(!store.get('tok'))show('login')}
+})();
+}
+</script>
+</body>
+</html>
