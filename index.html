@@ -48,7 +48,7 @@ a{color:var(--acc)}
   <ol>
     <li>Auf <a href="https://developer.tidal.com/dashboard">developer.tidal.com</a> eine App anlegen.</li>
     <li>Als Redirect-URI exakt eintragen:<br><code id="redir"></code></li>
-    <li>Scopes <code>user.read</code>, <code>playlists.read</code>, <code>playlists.write</code> aktivieren.</li>
+    <li>Scopes <code>playlists.read</code> und <code>playlists.write</code> aktivieren.</li>
     <li>Client-ID hier einfügen:</li>
   </ol>
   <label for="cid">Client-ID</label>
@@ -111,7 +111,7 @@ a{color:var(--acc)}
 const API='https://openapi.tidal.com/v2';
 const AUTH='https://login.tidal.com/authorize';
 const TOKEN='https://auth.tidal.com/v1/oauth2/token';
-const SCOPES='user.read playlists.read playlists.write';
+const SCOPES='playlists.read playlists.write';
 const PREFIX='🔀 ';
 const REDIRECT=location.origin+location.pathname;
 const $=id=>document.getElementById(id);
@@ -175,7 +175,7 @@ const qs=o=>Object.entries(o).flatMap(([k,v])=>[].concat(v).map(x=>encodeURIComp
 const chunks=(a,n)=>Array.from({length:Math.ceil(a.length/n)},(_,i)=>a.slice(i*n,i*n+n));
 
 async function loadCountry(){
-  try{const j=await api('/users/me');country=j?.data?.attributes?.country||store.get('tok')?.country||'DE'}catch{country=store.get('tok')?.country||'DE'}
+  country=store.get('tok')?.country||'DE';
 }
 async function loadPlaylists(){
   const r=await all('/playlists?'+qs({'filter[owners.id]':'me',countryCode:country,sort:'name'}));
