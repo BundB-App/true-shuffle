@@ -190,15 +190,14 @@ async function loadSource(id){
   log('Lade Playlist …');
   const meta=await api(`/playlists/${id}?`+qs({countryCode:country}));
   const name=meta?.data?.attributes?.name||'Playlist';
-  // replaceMedia: Tidal ersetzt nicht mehr verfügbare Songs durch die aktuelle Fassung
-  const items=await all(`/playlists/${id}/relationships/items?`+qs({countryCode:country,replaceMedia:'items'}));
+  const items=await all(`/playlists/${id}/relationships/items?`+qs({countryCode:country}));
   const list=items.data.filter(d=>d.type==='tracks'||d.type==='videos');
   const info=new Map();let done=0;
   const total=new Set(list.map(d=>d.type+d.id)).size;
   for(const type of ['tracks','videos']){
     const ids=[...new Set(list.filter(d=>d.type===type).map(d=>d.id))];
     for(const c of chunks(ids,20)){
-      const j=await api(`/${type}?`+qs({countryCode:country,include:'artists','filter[id]':c}));
+      const j=await api(`/${type}?`+qs({countryCode:country,include:'artists','filter[id]':c})).catch(e=>{if(type==='videos')return {};throw e}); // Videos zur Not ohne Titel
       const artists=new Map((j.included||[]).filter(x=>x.type==='artists').map(a=>[a.id,a.attributes?.name||'?']));
       for(const t of j.data||[]){
         const aId=t.relationships?.artists?.data?.[0]?.id;
