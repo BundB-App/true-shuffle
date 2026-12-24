@@ -105,10 +105,12 @@ a{color:var(--acc)}
   <button id="logout" class="sec">Abmelden</button>
 </section>
 <p id="error" class="err"></p>
+<p id="ver" class="hint"></p>
 </main>
 
 <script>
 {
+const VERSION='2026-12-24.4'; // bei jeder Änderung hochzählen
 const API='https://openapi.tidal.com/v2';
 const AUTH='https://login.tidal.com/authorize';
 const TOKEN='https://auth.tidal.com/v1/oauth2/token';
@@ -287,7 +289,18 @@ async function write(){
   }catch(e){fail(e)}finally{btn.disabled=false}
 }
 
+/* ---------- Selbst-Aktualisierung (Browser hält die Seite sonst bis zu 10 Minuten im Cache) ---------- */
+async function updateCheck(){
+  try{
+    const r=await fetch(REDIRECT,{cache:'reload'});if(!r.ok)return false;
+    const v=(await r.text()).match(/const VERSION='([^']+)'/)?.[1];
+    if(!v||v===VERSION||sessionStorage.getItem('upd')===v)return false; // pro Version nur ein Versuch, keine Schleife
+    sessionStorage.setItem('upd',v);location.reload();return true;
+  }catch{return false}
+}
+
 /* ---------- UI ---------- */
+$('ver').textContent='Version '+VERSION;
 $('redir').textContent=REDIRECT;
 $('saveCid').onclick=()=>{const v=$('cid').value.trim();if(!v)return;store.set('cid',v);login().catch(fail)};
 $('loginBtn').onclick=()=>login().catch(fail);
@@ -315,6 +328,7 @@ $('loadBtn').onclick=async()=>{
   try{
     if(!store.get('cid')){show('setup');return}
     await handleRedirect();
+    if(await updateCheck())return;
     if(!store.get('tok')){show('login');return}
     show('app');log('Lade Playlists …');
     await loadCountry();await loadPlaylists();log('');
