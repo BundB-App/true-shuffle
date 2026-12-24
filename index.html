@@ -82,7 +82,7 @@ a{color:var(--acc)}
     </div>
     <p class="hint" id="modeHint"></p>
     <label for="cnt">Anzahl Songs in der Shuffle-Playlist</label>
-    <input id="cnt" type="number" inputmode="numeric" min="1" max="2000">
+    <input id="cnt" type="number" inputmode="numeric" min="1" max="10000">
     <button id="mixBtn">Mischen</button>
   </div>
 
@@ -96,6 +96,7 @@ a{color:var(--acc)}
   <div id="done" class="card hidden">
     <h2>Fertig ✓</h2>
     <p id="doneTxt"></p>
+    <p id="skipTxt" class="hint"></p>
     <p><a id="openLink" href="#">In Tidal öffnen</a></p>
     <p class="hint">In Tidal die Playlist abspielen, <b>Shuffle aus</b>.</p>
   </div>
@@ -112,6 +113,7 @@ const API='https://openapi.tidal.com/v2';
 const AUTH='https://login.tidal.com/authorize';
 const TOKEN='https://auth.tidal.com/v1/oauth2/token';
 const SCOPES='playlists.read playlists.write';
+const MAX=10000; // Obergrenze einer Tidal-Playlist
 const PREFIX='🔀 ';
 const REDIRECT=location.origin+location.pathname;
 const $=id=>document.getElementById(id);
@@ -188,18 +190,25 @@ async function loadSource(id){
   log('Lade Playlist …');
   const meta=await api(`/playlists/${id}?`+qs({countryCode:country}));
   const name=meta?.data?.attributes?.name||'Playlist';
-  const items=await all(`/playlists/${id}/relationships/items?`+qs({countryCode:country}));
-  const ids=[...new Set(items.data.filter(d=>d.type==='tracks').map(d=>d.id))];
-  const out=[];let done=0;
-  for(const c of chunks(ids,20)){
-    const j=await api('/tracks?'+qs({countryCode:country,include:'artists','filter[id]':c}));
-    const artists=new Map((j.included||[]).filter(x=>x.type==='artists').map(a=>[a.id,a.attributes?.name||'?']));
-    for(const t of j.data||[]){
-      const aIds=(t.relationships?.artists?.data||[]).map(a=>a.id);
-      out.push({id:t.id,title:t.attributes?.title||'?',artist:artists.get(aIds[0])||'Unbekannt',artistId:aIds[0]||'?'});
+  // replaceMedia: Tidal ersetzt nicht mehr verfügbare Songs durch die aktuelle Fassung
+  const items=await all(`/playlists/${id}/relationships/items?`+qs({countryCode:country,replaceMedia:'items'}));
+  const list=items.data.filter(d=>d.type==='tracks'||d.type==='videos');
+  const info=new Map();let done=0;
+  const total=new Set(list.map(d=>d.type+d.id)).size;
+  for(const type of ['tracks','videos']){
+    const ids=[...new Set(list.filter(d=>d.type===type).map(d=>d.id))];
+    for(const c of chunks(ids,20)){
+      const j=await api(`/${type}?`+qs({countryCode:country,include:'artists','filter[id]':c}));
+      const artists=new Map((j.included||[]).filter(x=>x.type==='artists').map(a=>[a.id,a.attributes?.name||'?']));
+      for(const t of j.data||[]){
+        const aId=t.relationships?.artists?.data?.[0]?.id;
+        info.set(type+t.id,{title:t.attributes?.title||'?',artist:artists.get(aId)||'Unbekannt',artistId:aId||'?'});
+      }
+      done+=c.length;log(`Lade Songs … ${done}/${total}`);
     }
-    done+=c.length;log(`Lade Songs … ${done}/${ids.length}`);
   }
+  // Jeder Eintrag bleibt erhalten: auch Doppelte, Videos und Songs ohne Daten
+  const out=list.map(d=>({id:d.id,type:d.type,...(info.get(d.type+d.id)||{title:'Song '+d.id+' (keine Daten)',artist:'Unbekannt',artistId:'?',noData:true})}));
   log('');return {id,name,tracks:out};
 }
 
@@ -210,6 +219,7 @@ function mixSongs(list,n){
   return out.slice(0,n);
 }
 function mixBands(list,n){
+  const known=list.filter(t=>!t.noData);if(known.length)list=known; // ohne Daten keine Band, und meist nicht verfügbar
   const bands=new Map();for(const t of list){if(!bands.has(t.artistId))bands.set(t.artistId,[]);bands.get(t.artistId).push(t)}
   const keys=[...bands.keys()],bags=new Map(),out=[];let last=null;
   for(let i=0;i<n;i++){
@@ -220,7 +230,7 @@ function mixBands(list,n){
   return out;
 }
 function mix(){
-  const n=Math.max(1,Math.min(2000,parseInt($('cnt').value)||tracks.length));
+  const n=Math.max(1,Math.min(MAX,parseInt($('cnt').value)||tracks.length));
   result=mode==='song'?mixSongs(tracks,n):mixBands(tracks,n);
   $('preview').innerHTML=result.slice(0,15).map((t,i)=>`<li><span class="n">${i+1}</span><span>${esc(t.title)}<br><span class="a">${esc(t.artist)}</span></span></li>`).join('')+(result.length>15?`<li><span class="n"></span><span class="a">… und ${result.length-15} weitere</span></li>`:'');
   show('step3');show('done',false);
@@ -257,13 +267,16 @@ async function write(){
       await api(`/playlists/${id}/relationships/items`,{method:'DELETE',body:JSON.stringify({data:c.map(d=>({id:d.id,type:d.type,meta:{itemId:d.meta?.itemId}}))})});
       k+=c.length;log(`Leere alte Reihenfolge … ${k}/${old.data.length}`);
     }
-    k=0;
+    k=0;const skipped=[];
     for(const c of chunks(result,20)){
-      await api(`/playlists/${id}/relationships/items`,{method:'POST',body:JSON.stringify({data:c.map(t=>({id:t.id,type:'tracks'}))})});
+      const j=await api(`/playlists/${id}/relationships/items`,{method:'POST',body:JSON.stringify({data:c.map(t=>({id:t.id,type:t.type}))})});
+      skipped.push(...(j?.meta?.skipped||[]));
       k+=c.length;log(`Schreibe Songs … ${k}/${result.length}`);
     }
     log('');
-    $('doneTxt').textContent=`„${PREFIX}${source.name}“ hat jetzt ${result.length} Songs in neuer Reihenfolge.`;
+    $('doneTxt').textContent=`„${PREFIX}${source.name}“ hat jetzt ${result.length-skipped.length} Songs in neuer Reihenfolge.`;
+    const names=[...new Set(skipped.map(x=>{const t=result.find(t=>t.id===x.id&&t.type===x.type);return t?`${t.artist} – ${t.title}`:x.id}))];
+    $('skipTxt').textContent=skipped.length?`${skipped.length} von ${result.length} hat Tidal nicht übernommen (nicht verfügbar): ${names.join(', ')}`:'';
     $('openLink').href='https://tidal.com/playlist/'+id;
     show('done');
   }catch(e){fail(e)}finally{btn.disabled=false}
@@ -287,7 +300,7 @@ $('loadBtn').onclick=async()=>{
     source=await loadSource(id);tracks=source.tracks;
     if(!tracks.length)throw new Error('Keine Songs in dieser Playlist gefunden.');
     if(!url)store.set('lastSrc',id);
-    $('sSongs').textContent=tracks.length;$('sBands').textContent=new Set(tracks.map(t=>t.artistId)).size;
+    $('sSongs').textContent=tracks.length;$('sBands').textContent=new Set(tracks.filter(t=>!t.noData).map(t=>t.artistId)).size;
     $('cnt').value=tracks.length;show('step2');
   }catch(e){fail(e)}finally{$('loadBtn').disabled=false}
 };
