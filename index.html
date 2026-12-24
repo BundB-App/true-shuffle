@@ -111,7 +111,7 @@ a{color:var(--acc)}
 
 <script>
 {
-const VERSION='2026-12-24.6'; // bei jeder Änderung hochzählen
+const VERSION='2026-12-24.7'; // bei jeder Änderung hochzählen
 const API='https://openapi.tidal.com/v2';
 const AUTH='https://login.tidal.com/authorize';
 const TOKEN='https://auth.tidal.com/v1/oauth2/token';
@@ -175,7 +175,7 @@ async function api(path,opt={},tries=0){
   if(!r.ok){let m='';try{const j=await r.json();m=j.errors?.[0]?.detail||j.errors?.[0]?.title||''}catch{}throw new Error(`API ${r.status} ${m}`)}
   return r.status===204?null:r.json().catch(()=>null);
 }
-async function all(path){const out={data:[],included:[]};let next=path;while(next){const j=await api(next);out.data.push(...(j.data||[]));out.included.push(...(j.included||[]));next=j.links?.next||null}return out}
+async function all(path,onPage){const out={data:[],included:[]};let next=path;while(next){const j=await api(next);out.data.push(...(j.data||[]));out.included.push(...(j.included||[]));next=j.links?.next||null;onPage?.(out.data.length)}return out}
 const qs=o=>Object.entries(o).flatMap(([k,v])=>[].concat(v).map(x=>encodeURIComponent(k)+'='+encodeURIComponent(x))).join('&');
 const chunks=(a,n)=>Array.from({length:Math.ceil(a.length/n)},(_,i)=>a.slice(i*n,i*n+n));
 
@@ -189,30 +189,40 @@ async function loadPlaylists(){
   $('pl').innerHTML='<option value="">– Playlist wählen –</option>'+src.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}${p.count!=null?' ('+p.count+')':''}</option>`).join('');
   const last=store.get('lastSrc');if(last&&src.some(p=>p.id===last))$('pl').value=last;
 }
+// Tidal vergibt für Songs manchmal neue IDs. Die Tidal-App tauscht sie still aus, die API nicht: alte ID = NOT_FOUND.
+// Ergebnis: Map alte ID -> neue ID (gleiche Aufnahme, per ISRC gefunden) oder null, wenn es keine gibt
+async function findReplacements(list){
+  const out=new Map(),alive=new Set(),byIsrc=new Map();
+  const suspect=list.filter(t=>!t.attributes?.availability?.length);
+  for(const c of chunks(suspect.map(t=>t.id),20))for(const t of (await api('/tracks?'+qs({countryCode:country,'filter[id]':c})))?.data||[])alive.add(t.id);
+  const dead=suspect.filter(t=>!alive.has(t.id));
+  if(dead.length)log(`Suche aktuelle Fassung von ${dead.length} Songs …`);
+  for(const c of chunks([...new Set(dead.map(t=>t.attributes?.isrc).filter(Boolean))],20))for(const t of (await api('/tracks?'+qs({countryCode:country,'filter[isrc]':c})))?.data||[])if(!byIsrc.has(t.attributes?.isrc))byIsrc.set(t.attributes?.isrc,t.id);
+  for(const t of dead)out.set(t.id,byIsrc.get(t.attributes?.isrc)||null);
+  return out;
+}
 async function loadSource(id){
   log('Lade Playlist …');
   const meta=await api(`/playlists/${id}?`+qs({countryCode:country}));
   const name=meta?.data?.attributes?.name||'Playlist';
-  const items=await all(`/playlists/${id}/relationships/items?`+qs({countryCode:country}));
+  const size=meta?.data?.attributes?.numberOfItems;
+  // Songdaten und Künstler kommen gleich mit, auch von Songs, deren ID Tidal sonst nicht mehr kennt
+  const items=await all(`/playlists/${id}/relationships/items?`+qs({countryCode:country,include:['items','items.artists']}),n=>log(`Lade Songs … ${n}${size?'/'+size:''}`));
   const list=items.data.filter(d=>d.type==='tracks'||d.type==='videos');
-  const info=new Map();let done=0;
-  const total=new Set(list.map(d=>d.type+d.id)).size;
-  for(const type of ['tracks','videos']){
-    const ids=[...new Set(list.filter(d=>d.type===type).map(d=>d.id))];
-    for(const c of chunks(ids,20)){
-      const j=await api(`/${type}?`+qs({countryCode:country,include:'artists','filter[id]':c})).catch(e=>{if(type==='videos')return {};throw e}); // Videos zur Not ohne Titel
-      const artists=new Map((j.included||[]).filter(x=>x.type==='artists').map(a=>[a.id,a.attributes?.name||'?']));
-      for(const t of j.data||[]){
-        const aId=t.relationships?.artists?.data?.[0]?.id;
-        info.set(type+t.id,{title:t.attributes?.title||'?',artist:artists.get(aId)||'Unbekannt',artistId:aId||'?'});
-      }
-      done+=c.length;log(`Lade Songs … ${done}/${total}`);
+  const inc=new Map(items.included.map(x=>[x.type+x.id,x]));
+  const swap=await findReplacements([...new Set(list.filter(d=>d.type==='tracks').map(d=>d.id))].map(id=>inc.get('tracks'+id)||{id}));
+  const out=[],gone=[];let replaced=0;
+  for(const d of list){
+    const x=inc.get(d.type+d.id),aId=x?.relationships?.artists?.data?.[0]?.id;
+    const t={id:d.id,type:d.type,title:x?.attributes?.title||'Song '+d.id,artist:inc.get('artists'+aId)?.attributes?.name||'Unbekannt',artistId:aId||'?'};
+    if(d.type==='tracks'&&swap.has(d.id)){
+      const neu=swap.get(d.id);
+      if(!neu){gone.push(t);continue}
+      t.id=neu;replaced++;
     }
+    out.push(t);
   }
-  // Songs ohne Daten gibt es bei Tidal nicht mehr (Speichern: NOT_FOUND). Vor dem Mischen raus, sonst entstehen Lücken. Doppelte und Videos bleiben.
-  const gone=list.flatMap((d,i)=>d.type==='tracks'&&!info.has(d.type+d.id)?[i+1]:[]);
-  const out=list.filter(d=>d.type==='videos'||info.has(d.type+d.id)).map(d=>({id:d.id,type:d.type,...(info.get(d.type+d.id)||{title:'Song '+d.id+' (keine Daten)',artist:'Unbekannt',artistId:'?',noData:true})}));
-  log('');return {id,name,tracks:out,total:list.length,gone};
+  log('');return {id,name,tracks:out,total:list.length,gone,replaced};
 }
 
 /* ---------- Shuffle-Modi ---------- */
@@ -315,10 +325,10 @@ $('loadBtn').onclick=async()=>{
   $('loadBtn').disabled=true;show('step2',false);show('step3',false);show('done',false);
   try{
     source=await loadSource(id);tracks=source.tracks;
-    $('goneTxt').textContent=source.gone.length?`${source.gone.length} von ${source.total} Einträgen gibt es bei Tidal nicht mehr, sie fehlen in der Mischung. Positionen in der Original-Playlist: ${source.gone.join(', ')}`:'';
+    $('goneTxt').textContent=[source.replaced&&`Durch die aktuelle Fassung ersetzt (neue ID bei Tidal): ${source.replaced}.`,source.gone.length&&`Bei Tidal nicht mehr gefunden: ${source.gone.length} von ${source.total} (${source.gone.map(t=>`${t.artist} – ${t.title}`).join(', ')}).`].filter(Boolean).join(' ');
     if(!tracks.length)throw new Error('Keine Songs in dieser Playlist gefunden.');
     if(!url)store.set('lastSrc',id);
-    $('sSongs').textContent=tracks.length;$('sBands').textContent=new Set(tracks.filter(t=>!t.noData).map(t=>t.artistId)).size;
+    $('sSongs').textContent=tracks.length;$('sBands').textContent=new Set(tracks.map(t=>t.artistId)).size;
     $('cnt').value=tracks.length;show('step2');
   }catch(e){fail(e)}finally{$('loadBtn').disabled=false}
 };
