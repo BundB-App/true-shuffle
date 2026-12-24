@@ -32,6 +32,10 @@ ol{padding-left:20px;margin:6px 0}
 .list li{padding:6px 0;border-top:1px solid var(--line);display:flex;gap:10px}
 .list .n{color:var(--mute);width:2em;text-align:right;flex:none}
 .list .a{color:var(--mute)}
+.list .g{flex:1;overflow-wrap:anywhere}
+#goneList .n{width:3em}
+#goneList a{align-self:center;padding:10px 0 10px 8px}
+summary{cursor:pointer;font-weight:600;padding:10px 0}
 #log{font-size:14px;color:var(--mute);min-height:1.5em}
 a{color:var(--acc)}
 .hidden{display:none}
@@ -77,6 +81,10 @@ a{color:var(--acc)}
     <h2>2 · Modus</h2>
     <div class="stats"><div><b id="sSongs">0</b>Songs</div><div><b id="sBands">0</b>Bands</div></div>
     <p class="hint" id="goneTxt"></p>
+    <details id="goneBox" class="hidden"><summary></summary>
+      <p class="hint">Die Zahl ist die Position in der Original-Playlist (eigene Reihenfolge). „Suchen“ öffnet die Tidal-Suche, dort findest Du oft eine andere Fassung zum neu Hinzufügen.</p>
+      <ul class="list" id="goneList"></ul>
+    </details>
     <div class="seg" style="margin-top:14px">
       <button id="mSong" class="on">Zufälliger Song</button>
       <button id="mBand">Erst Band, dann Song</button>
@@ -111,7 +119,7 @@ a{color:var(--acc)}
 
 <script>
 {
-const VERSION='2026-12-24.7'; // bei jeder Änderung hochzählen
+const VERSION='2026-12-24.8'; // bei jeder Änderung hochzählen
 const API='https://openapi.tidal.com/v2';
 const AUTH='https://login.tidal.com/authorize';
 const TOKEN='https://auth.tidal.com/v1/oauth2/token';
@@ -207,17 +215,17 @@ async function loadSource(id){
   const name=meta?.data?.attributes?.name||'Playlist';
   const size=meta?.data?.attributes?.numberOfItems;
   // Songdaten und Künstler kommen gleich mit, auch von Songs, deren ID Tidal sonst nicht mehr kennt
-  const items=await all(`/playlists/${id}/relationships/items?`+qs({countryCode:country,include:['items','items.artists']}),n=>log(`Lade Songs … ${n}${size?'/'+size:''}`));
+  const items=await all(`/playlists/${id}/relationships/items?`+qs({countryCode:country,include:['items','items.artists','items.albums']}),n=>log(`Lade Songs … ${n}${size?'/'+size:''}`));
   const list=items.data.filter(d=>d.type==='tracks'||d.type==='videos');
   const inc=new Map(items.included.map(x=>[x.type+x.id,x]));
   const swap=await findReplacements([...new Set(list.filter(d=>d.type==='tracks').map(d=>d.id))].map(id=>inc.get('tracks'+id)||{id}));
   const out=[],gone=[];let replaced=0;
-  for(const d of list){
+  for(const [i,d] of list.entries()){
     const x=inc.get(d.type+d.id),aId=x?.relationships?.artists?.data?.[0]?.id;
     const t={id:d.id,type:d.type,title:x?.attributes?.title||'Song '+d.id,artist:inc.get('artists'+aId)?.attributes?.name||'Unbekannt',artistId:aId||'?'};
     if(d.type==='tracks'&&swap.has(d.id)){
       const neu=swap.get(d.id);
-      if(!neu){gone.push(t);continue}
+      if(!neu){gone.push({...t,pos:i+1,album:inc.get('albums'+x?.relationships?.albums?.data?.[0]?.id)?.attributes?.title||''});continue}
       t.id=neu;replaced++;
     }
     out.push(t);
@@ -250,6 +258,13 @@ function mix(){
   result=mode==='song'?mixSongs(tracks,n):mixBands(tracks,n);
   $('preview').innerHTML=result.slice(0,15).map((t,i)=>`<li><span class="n">${i+1}</span><span>${esc(t.title)}<br><span class="a">${esc(t.artist)}</span></span></li>`).join('')+(result.length>15?`<li><span class="n"></span><span class="a">… und ${result.length-15} weitere</span></li>`:'');
   show('step3');show('done',false);
+}
+function showGone(){
+  const g=source.gone;show('goneBox',g.length>0);
+  document.querySelector('#goneBox summary').textContent=`Bei Tidal nicht mehr gefunden: ${g.length} von ${source.total}`;
+  $('goneList').innerHTML=g.map(t=>{
+    const q=[t.artistId==='?'?'':t.artist,t.title.replace(/[(\[].*?[)\]]/g,'').trim()||t.title].filter(Boolean).join(' ');
+    return `<li><span class="n">${t.pos}</span><span class="g">${esc(t.title)}<br><span class="a">${esc(t.artist)}${t.album?' · '+esc(t.album):''}</span></span><a href="https://tidal.com/search?q=${encodeURIComponent(q)}" target="_blank" rel="noopener">Suchen</a></li>`}).join('');
 }
 function setMode(m){
   mode=m;store.set('mode',m);
@@ -325,7 +340,8 @@ $('loadBtn').onclick=async()=>{
   $('loadBtn').disabled=true;show('step2',false);show('step3',false);show('done',false);
   try{
     source=await loadSource(id);tracks=source.tracks;
-    $('goneTxt').textContent=[source.replaced&&`Durch die aktuelle Fassung ersetzt (neue ID bei Tidal): ${source.replaced}.`,source.gone.length&&`Bei Tidal nicht mehr gefunden: ${source.gone.length} von ${source.total} (${source.gone.map(t=>`${t.artist} – ${t.title}`).join(', ')}).`].filter(Boolean).join(' ');
+    $('goneTxt').textContent=source.replaced?`Durch die aktuelle Fassung ersetzt (neue ID bei Tidal): ${source.replaced}.`:'';
+    showGone();
     if(!tracks.length)throw new Error('Keine Songs in dieser Playlist gefunden.');
     if(!url)store.set('lastSrc',id);
     $('sSongs').textContent=tracks.length;$('sBands').textContent=new Set(tracks.map(t=>t.artistId)).size;
