@@ -218,14 +218,20 @@ function mixSongs(list,n){
   while(out.length<n){let p=shuffle(list);if(out.length&&p.length>1&&p[0].id===out[out.length-1].id)[p[0],p[1]]=[p[1],p[0]];out.push(...p)}
   return out.slice(0,n);
 }
+// Band gleichverteilt unter allen Bands mit noch offenen Songs, dann einer davon: jeder Song genau einmal pro Durchgang
 function mixBands(list,n){
-  const known=list.filter(t=>!t.noData);if(known.length)list=known; // ohne Daten keine Band, und meist nicht verfügbar
-  const bands=new Map();for(const t of list){if(!bands.has(t.artistId))bands.set(t.artistId,[]);bands.get(t.artistId).push(t)}
-  const keys=[...bands.keys()],bags=new Map(),out=[];let last=null;
-  for(let i=0;i<n;i++){
-    let k;do{k=keys[rnd(keys.length)]}while(keys.length>1&&k===last);
-    if(!bags.get(k)?.length)bags.set(k,shuffle(bands.get(k)));
-    out.push(bags.get(k).pop());last=k;
+  const out=[];let last=null;
+  while(out.length<n){
+    const bags=new Map();for(const t of shuffle(list)){if(!bags.has(t.artistId))bags.set(t.artistId,[]);bags.get(t.artistId).push(t)}
+    for(let rest=list.length;rest>0&&out.length<n;rest--){
+      const keys=[...bags.keys()];
+      const big=keys.reduce((a,b)=>bags.get(b).length>bags.get(a).length?b:a);
+      let k;
+      // Hat eine Band mehr als die Hälfte der restlichen Songs, muss sie jetzt dran, sonst käme sie am Ende direkt hintereinander
+      if(big!==last&&bags.get(big).length*2>rest)k=big;
+      else do{k=keys[rnd(keys.length)]}while(keys.length>1&&k===last);
+      const bag=bags.get(k);out.push(bag.pop());if(!bag.length)bags.delete(k);last=k;
+    }
   }
   return out;
 }
@@ -240,7 +246,7 @@ function setMode(m){
   $('mSong').classList.toggle('on',m==='song');$('mBand').classList.toggle('on',m==='band');
   $('modeHint').textContent=m==='song'
     ?'Jeder Song kommt genau einmal dran, bevor sich etwas wiederholt.'
-    :'Jede Band hat die gleiche Chance, egal wie viele Songs sie hat. Pro Band wiederholt sich kein Song, bevor alle ihre Songs dran waren. Nie zweimal dieselbe Band hintereinander.';
+    :'Jede Band hat die gleiche Chance, egal wie viele Songs sie hat. Jeder Song kommt genau einmal vor. Sind alle Songs einer Band gespielt, geht es mit den übrigen Bands weiter.';
 }
 
 /* ---------- In Tidal schreiben ---------- */
