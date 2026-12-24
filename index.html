@@ -76,6 +76,7 @@ a{color:var(--acc)}
   <div id="step2" class="card hidden">
     <h2>2 · Modus</h2>
     <div class="stats"><div><b id="sSongs">0</b>Songs</div><div><b id="sBands">0</b>Bands</div></div>
+    <p class="hint" id="goneTxt"></p>
     <div class="seg" style="margin-top:14px">
       <button id="mSong" class="on">Zufälliger Song</button>
       <button id="mBand">Erst Band, dann Song</button>
@@ -110,7 +111,7 @@ a{color:var(--acc)}
 
 <script>
 {
-const VERSION='2026-12-24.4'; // bei jeder Änderung hochzählen
+const VERSION='2026-12-24.5'; // bei jeder Änderung hochzählen
 const API='https://openapi.tidal.com/v2';
 const AUTH='https://login.tidal.com/authorize';
 const TOKEN='https://auth.tidal.com/v1/oauth2/token';
@@ -208,9 +209,10 @@ async function loadSource(id){
       done+=c.length;log(`Lade Songs … ${done}/${total}`);
     }
   }
-  // Jeder Eintrag bleibt erhalten: auch Doppelte, Videos und Songs ohne Daten
-  const out=list.map(d=>({id:d.id,type:d.type,...(info.get(d.type+d.id)||{title:'Song '+d.id+' (keine Daten)',artist:'Unbekannt',artistId:'?',noData:true})}));
-  log('');return {id,name,tracks:out};
+  // Songs ohne Daten gibt es bei Tidal nicht mehr (Speichern: NOT_FOUND). Vor dem Mischen raus, sonst entstehen Lücken. Doppelte und Videos bleiben.
+  const gone=list.flatMap((d,i)=>d.type==='tracks'&&!info.has(d.type+d.id)?[i+1]:[]);
+  const out=list.filter(d=>d.type==='videos'||info.has(d.type+d.id)).map(d=>({id:d.id,type:d.type,...(info.get(d.type+d.id)||{title:'Song '+d.id+' (keine Daten)',artist:'Unbekannt',artistId:'?',noData:true})}));
+  log('');return {id,name,tracks:out,total:list.length,gone};
 }
 
 /* ---------- Shuffle-Modi ---------- */
@@ -316,6 +318,7 @@ $('loadBtn').onclick=async()=>{
   $('loadBtn').disabled=true;show('step2',false);show('step3',false);show('done',false);
   try{
     source=await loadSource(id);tracks=source.tracks;
+    $('goneTxt').textContent=source.gone.length?`${source.gone.length} von ${source.total} Einträgen gibt es bei Tidal nicht mehr, sie fehlen in der Mischung. Positionen in der Original-Playlist: ${source.gone.join(', ')}`:'';
     if(!tracks.length)throw new Error('Keine Songs in dieser Playlist gefunden.');
     if(!url)store.set('lastSrc',id);
     $('sSongs').textContent=tracks.length;$('sBands').textContent=new Set(tracks.filter(t=>!t.noData).map(t=>t.artistId)).size;
