@@ -111,7 +111,7 @@ a{color:var(--acc)}
 
 <script>
 {
-const VERSION='2026-12-24.5'; // bei jeder Änderung hochzählen
+const VERSION='2026-12-24.6'; // bei jeder Änderung hochzählen
 const API='https://openapi.tidal.com/v2';
 const AUTH='https://login.tidal.com/authorize';
 const TOKEN='https://auth.tidal.com/v1/oauth2/token';
@@ -221,20 +221,17 @@ function mixSongs(list,n){
   while(out.length<n){let p=shuffle(list);if(out.length&&p.length>1&&p[0].id===out[out.length-1].id)[p[0],p[1]]=[p[1],p[0]];out.push(...p)}
   return out.slice(0,n);
 }
-// Band gleichverteilt unter allen Bands mit noch offenen Songs, dann einer davon: jeder Song genau einmal pro Durchgang
+// Jede Ziehung: Band gleichverteilt unter ALLEN Bands (auch dieselbe wieder), dann ein Song aus ihrem gemischten Stapel
 function mixBands(list,n){
-  const out=[];let last=null;
+  const bands=new Map();for(const t of list){if(!bands.has(t.artistId))bands.set(t.artistId,[]);bands.get(t.artistId).push(t)}
+  const keys=[...bands.keys()],bags=new Map(),out=[];let last=null;
   while(out.length<n){
-    const bags=new Map();for(const t of shuffle(list)){if(!bags.has(t.artistId))bags.set(t.artistId,[]);bags.get(t.artistId).push(t)}
-    for(let rest=list.length;rest>0&&out.length<n;rest--){
-      const keys=[...bags.keys()];
-      const big=keys.reduce((a,b)=>bags.get(b).length>bags.get(a).length?b:a);
-      let k;
-      // Hat eine Band mehr als die Hälfte der restlichen Songs, muss sie jetzt dran, sonst käme sie am Ende direkt hintereinander
-      if(big!==last&&bags.get(big).length*2>rest)k=big;
-      else do{k=keys[rnd(keys.length)]}while(keys.length>1&&k===last);
-      const bag=bags.get(k);out.push(bag.pop());if(!bag.length)bags.delete(k);last=k;
-    }
+    const k=keys[rnd(keys.length)];
+    if(!bags.get(k)?.length)bags.set(k,shuffle(bands.get(k)));
+    const bag=bags.get(k);let i=bag.length-1;
+    while(i>=0&&bag[i].id===last)i--; // nie exakt derselbe Song direkt hintereinander
+    if(i<0){if(keys.length>1)continue;i=bag.length-1}
+    const [t]=bag.splice(i,1);out.push(t);last=t.id;
   }
   return out;
 }
@@ -249,7 +246,7 @@ function setMode(m){
   $('mSong').classList.toggle('on',m==='song');$('mBand').classList.toggle('on',m==='band');
   $('modeHint').textContent=m==='song'
     ?'Jeder Song kommt genau einmal dran, bevor sich etwas wiederholt.'
-    :'Jede Band hat die gleiche Chance, egal wie viele Songs sie hat. Jeder Song kommt genau einmal vor. Sind alle Songs einer Band gespielt, geht es mit den übrigen Bands weiter.';
+    :'Jede Band hat die gleiche Chance, egal wie viele Songs sie hat. Erst wird eine Band ausgelost, dann irgendein Song von ihr, dann wieder unter allen Bands. Songs von Bands mit wenigen Songs kommen dadurch öfter vor, von großen Bands ist nicht jeder dabei.';
 }
 
 /* ---------- In Tidal schreiben ---------- */
